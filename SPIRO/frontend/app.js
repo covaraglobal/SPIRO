@@ -1,9 +1,12 @@
 import { lineChart, rolling } from './charts.js';
+import { sportIcon } from './icons.js';
+import { autoWatch } from './motion.js';
 
 const root = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let cfg, me, catalog, firebase, getToken = async () => null, chatLog = [];
+let cfg, me, catalog, firebase, getToken = async () => null, chatLog = [], signingUp = false, tabs = [], active = 'overview';
+const FIXED = [['overview', '🏠 Overview'], ['players', '👥 Players'], ['accounts', '🔐 Login accounts']];
 
 async function api(path, options = {}) {
   const token = await getToken();
@@ -39,6 +42,7 @@ async function start() {
       [import(base + 'firebase-app.js'), import(base + 'firebase-auth.js')]);
     firebase = { ...fa, auth: fa.getAuth(initializeApp(cfg.firebase)) };
     fa.onAuthStateChanged(firebase.auth, user => {
+      if (signingUp) return; // the sign-up form finishes first
       if (!user) return loginView();
       getToken = () => user.getIdToken();
       enter();
@@ -49,24 +53,67 @@ async function start() {
   } else loginView();
 }
 
-function loginView() {
-  root.innerHTML = `<div class="login"><section class="hero">
-    <h1>Know your game.<br><b>Grow your game.</b></h1>
-    <p>SPIRO turns your cricket numbers into a performance profile and a development plan.</p>
-    <ul><li>Trained ML performance tiers</li><li>AI coaching notes and goals</li>
-    <li>Sports chatbot with sources</li></ul></section>
-    <section class="signin"><div><h1>Sign in</h1>
-    ${cfg.firebase.apiKey ? '<button class="primary" id="google">Continue with Google</button>' :
-      '<p class="muted">Google sign-in appears once the Firebase settings are added to .env.</p>'}
-    ${cfg.devAuth ? `<form id="demo" class="narrow" style="margin:0;padding:0">
-      <label>Demo email (local only)<input name="email" type="email" required></label>
-      <button>Use demo sign-in</button></form>` : ''}
-    ${cfg.dbError ? `<p class="error">Database problem: ${esc(cfg.dbError)}.</p>` : ''}
+const AUTH_ERRORS = {
+  'auth/invalid-credential': 'Email or password is incorrect.',
+  'auth/email-already-in-use': 'That email already has an account. Sign in instead.',
+  'auth/weak-password': 'Use a password of at least 6 characters.',
+  'auth/invalid-email': 'Enter a valid email address.',
+  'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
+  'auth/operation-not-allowed': 'Email sign-in is not switched on in Firebase yet.',
+  'auth/popup-closed-by-user': 'The Google window was closed before sign-in finished.',
+};
+const friendly = e => new Error(AUTH_ERRORS[e.code] || e.message);
+
+function loginView(mode = 'signin') {
+  const up = mode === 'signup', live = !!cfg.firebase.apiKey;
+  root.innerHTML = `<div class="login"><section class="hero"><span class="orb"></span><span class="orb"></span>
+    <img src="logo-full.png" alt="SPIRO, AI-powered sports talent analytics and development platform">
+    <p>Know your game, grow your game. Track every session and see your progress.</p>
+    <div class="chips-row"><span>📈 Performance tiers</span><span>🎯 Goals</span><span>💬 Sports chatbot</span></div></section>
+    <section class="signin"><div class="auth">
+    <h1>${up ? 'Create your account' : 'Welcome back'}</h1>
+    ${live ? `<div class="switch"><button type="button" data-mode="signin" aria-selected="${!up}">Sign in</button>
+        <button type="button" data-mode="signup" aria-selected="${up}">Sign up</button></div>
+      <form id="email">${up ? '<label>Full name<input name="name" required maxlength="80" autocomplete="name"></label>' : ''}
+        <label>Email<input name="email" type="email" required autocomplete="email"></label>
+        <label>Password<input name="password" type="password" required minlength="6" autocomplete="${up ? 'new-password' : 'current-password'}"></label>
+        <button class="primary">${up ? 'Create account' : 'Sign in'}</button></form>
+      ${up ? '' : '<button class="link" id="forgot">Forgot password?</button>'}
+      <div class="or">OR</div><button id="google">Continue with Google</button>`
+    : '<p class="muted">Sign-in appears once the Firebase settings are added.</p>'}
     ${cfg.temporaryStorage ? '<p class="error">Test deployment: no database is connected, so saved data will be lost.</p>' : ''}
-    <p class="error" id="error"></p></div></section></div>`;
-  document.getElementById('google')?.addEventListener('click', e => busy(e.target,
-    () => firebase.signInWithPopup(firebase.auth, new firebase.GoogleAuthProvider())));
-  document.getElementById('demo')?.addEventListener('submit', e => {
+    ${cfg.dbError ? `<p class="error">Database problem: ${esc(cfg.dbError)}.</p>` : ''}
+    ${cfg.devAuth ? `<form id="demo"><label>Demo email (local only)<input name="email" type="email" required></label>
+      <button>Use demo sign-in</button></form>` : ''}
+    <p class="error" id="error" role="alert"></p><p class="ok" id="note" role="status"></p></div></section></div>`;
+  const on = (id, event, fn) => document.getElementById(id)?.addEventListener(event, fn);
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => loginView(b.dataset.mode));
+  on('google', 'click', e => busy(e.target, () =>
+    firebase.signInWithPopup(firebase.auth, new firebase.GoogleAuthProvider()).catch(x => { throw friendly(x); })));
+  on('email', 'submit', e => {
+    e.preventDefault();
+    const { name, email, password } = Object.fromEntries(new FormData(e.target));
+    busy(e.submitter, async () => {
+      try {
+        if (!up) return await firebase.signInWithEmailAndPassword(firebase.auth, email, password);
+        signingUp = true;
+        const { user } = await firebase.createUserWithEmailAndPassword(firebase.auth, email, password);
+        await firebase.updateProfile(user, { displayName: name });
+        await firebase.sendEmailVerification(user).catch(() => {});
+        await user.getIdToken(true); // so the server receives the name
+        signingUp = false;
+        getToken = () => user.getIdToken();
+        await enter();
+      } catch (x) { signingUp = false; throw friendly(x); }
+    });
+  });
+  on('forgot', 'click', e => busy(e.target, async () => {
+    const email = document.querySelector('#email [name=email]').value;
+    if (!email) throw new Error('Type your email first, then choose Forgot password.');
+    await firebase.sendPasswordResetEmail(firebase.auth, email).catch(x => { throw friendly(x); });
+    document.getElementById('note').textContent = 'If that email has an account, a reset link is on its way.';
+  }));
+  on('demo', 'submit', e => {
     e.preventDefault();
     sessionStorage.dev = e.target.email.value;
     getToken = async () => 'dev:' + sessionStorage.dev;
@@ -76,6 +123,8 @@ function loginView() {
 
 async function signOut() {
   chatLog = [];
+  tabs = [];
+  active = 'overview';
   delete sessionStorage.dev;
   getToken = async () => null;
   if (firebase) await firebase.signOut(firebase.auth); else loginView();
@@ -85,7 +134,7 @@ async function enter() {
   try {
     me = await api('/me');
     catalog = await api('/sports');
-    if (me.admin) return adminView();
+    if (me.admin) return openTab(active);
     openDashboard(me);
   } catch (e) {
     root.innerHTML = `<div class="narrow"><p class="error">${esc(e.message)}</p><button id="out">Back to sign in</button></div>`;
@@ -94,15 +143,55 @@ async function enter() {
 }
 
 function shell(content) {
-  root.innerHTML = `<header><span class="logo">SPIRO</span>
-    ${me.admin ? '<button id="admin">Admin panel</button><button id="mine">My dashboard</button>' : ''}
-    ${me.photo ? `<img src="${esc(me.photo)}" alt="" referrerpolicy="no-referrer">` : ''}
-    <span>${esc(me.name)}</span><button id="out">Sign out</button></header><main>${content}</main>`;
-  document.getElementById('out').onclick = signOut;
-  if (me.admin) {
-    document.getElementById('admin').onclick = () => adminView();
-    document.getElementById('mine').onclick = () => openDashboard(me);
-  }
+  const title = active === 'mine' ? 'my-dashboard' : tabs.some(x => x.id === active) ? 'player' : active;
+  const tabHtml = ([id, label], closable) => `<div class="ctab ${id === active ? 'on' : ''}">
+    <button class="title" data-tab="${esc(id)}">${esc(label)}</button>
+    ${closable ? `<button class="x" data-close="${esc(id)}" aria-label="Close ${esc(label)}">✕</button>` : ''}</div>`;
+  const framed = me.admin ? `<div class="browser"><nav class="strip">${FIXED.map(f => tabHtml(f)).join('')}
+      ${tabs.map(x => tabHtml([x.id, x.label], true)).join('')}</nav>
+    <div class="address"><button id="reload" aria-label="Reload">⟳</button><span>🔒 spiro / admin / ${esc(title)}</span></div>
+    <div class="page">${content}</div></div>` : content;
+  const face = me.photo ? `<img class="avatar" src="${esc(me.photo)}" alt="" referrerpolicy="no-referrer">`
+    : `<span class="avatar">${esc((me.name || me.email || '?')[0].toUpperCase())}</span>`;
+  const item = (id, label) => `<li><button id="${id}" role="menuitem">${label}</button></li>`;
+  root.innerHTML = `<header><span class="brand"><img class="mark" src="logo-mark.png" alt=""><img class="word" src="logo-word.png" alt="SPIRO"></span>
+    <div class="menu"><button id="menubtn" aria-haspopup="menu" aria-expanded="false">${face}<span class="name">${esc(me.name)}</span> ☰</button>
+    <ul role="menu" hidden><li class="who">${esc(me.email)}</li>
+      ${me.admin ? item('admin', '🛡️ Admin panel') : ''}${item('mine', '📊 My dashboard')}
+      ${item('myprofile', '👤 My profile')}${item('mysports', '🏅 My sports')}
+      ${firebase && !me.email_verified ? item('verify', '✉️ Verify my email') : ''}${item('out', '↩️ Sign out')}</ul></div></header>
+    <main>${framed}</main>`;
+  const button = document.getElementById('menubtn'), list = root.querySelector('.menu ul');
+  const open = show => { list.hidden = !show; button.setAttribute('aria-expanded', show); };
+  button.onclick = e => { e.stopPropagation(); open(list.hidden); };
+  root.onclick = () => open(false);
+  root.onkeydown = e => e.key === 'Escape' && open(false);
+  const click = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  click('out', signOut);
+  click('admin', () => openTab('overview'));
+  click('mine', () => { active = 'mine'; if (me.admin) addTab('mine', '📊 My dashboard'); openDashboard(me); });
+  click('myprofile', () => profileView(me));
+  click('mysports', () => sportsView(me));
+  click('verify', () => busy(null, async () => {
+    await firebase.sendEmailVerification(firebase.auth.currentUser);
+    alert('Verification email sent. Open the link, then sign out and sign in again.');
+  }));
+  click('reload', () => openTab(active));
+  root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(b.dataset.tab));
+  root.querySelectorAll('[data-close]').forEach(b => b.onclick = () => {
+    tabs = tabs.filter(x => x.id !== b.dataset.close);
+    openTab(active === b.dataset.close ? 'players' : active);
+  });
+}
+
+function addTab(id, label) {
+  if (!tabs.some(x => x.id === id)) tabs.push({ id, label });
+}
+
+function openTab(id) {
+  active = id;
+  if (id === 'mine') return openDashboard(me);
+  return tabs.some(x => x.id === id) ? playerView(id) : adminView(id);
 }
 
 function openDashboard(player) {
@@ -127,7 +216,7 @@ function sportsView(player) {
   const draw = text => {
     tiles.innerHTML = catalog.sports.filter(s => s.toLowerCase().includes(text.trim().toLowerCase()))
       .map(s => `<button class="tile" aria-pressed="${chosen.has(s)}" data-s="${esc(s)}">
-        <b>${esc(s.split(' ').map(w => w[0]).join('').slice(0, 2))}</b>${esc(s)}</button>`).join('')
+        <b aria-hidden="true">${sportIcon(s)}</b>${esc(s)}</button>`).join('')
       || '<p class="muted">No sport matches that search.</p>';
   };
   tiles.onclick = e => {
@@ -187,12 +276,12 @@ async function playerView(uid, sport, tab = 'Overview') {
   shell(`<div class="row"><div style="margin-right:auto"><h1>${esc(p.name)}</h1>
       <span class="muted">Age ${esc(p.age ?? '–')} · ${esc(p.height_cm ?? '–')} cm · ${esc(p.weight_kg ?? '–')} kg</span></div>
       <button id="sports">Edit sports</button><button id="edit">Edit profile</button></div>
-    <div class="row chips">${p.sports.map(s => `<button aria-selected="${s === sport}">${esc(s)}</button>`).join('')}</div>
+    <div class="row chips">${p.sports.map(s => `<button aria-selected="${s === sport}">${sportIcon(s)} ${esc(s)}</button>`).join('')}</div>
     <nav class="tabs">${tabs.map(t => `<button aria-selected="${t === tab}">${t}</button>`).join('')}</nav>
     <p class="error" id="error" role="alert"></p><div id="view"></div>`);
   document.getElementById('edit').onclick = () => profileView(p);
   document.getElementById('sports').onclick = () => sportsView(p);
-  document.querySelectorAll('.chips button').forEach(b => b.onclick = () => playerView(uid, b.textContent));
+  document.querySelectorAll('.chips button').forEach((b, i) => b.onclick = () => playerView(uid, p.sports[i]));
   document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => playerView(uid, sport, b.textContent));
   const view = document.getElementById('view');
   const reload = () => playerView(uid, sport, tab);
@@ -224,7 +313,7 @@ function sportOverview(view, d, base, reload) {
     ${[['Sessions', s.length], ['Average rating', d.metrics.avg_rating],
        ['Sessions per week', d.metrics.sessions_per_week],
        ['Wins', played.length ? `${played.filter(x => x.result === 'Win').length} of ${played.length}` : '–']]
-      .map(([k, v]) => `<section class="card"><span class="muted">${k}</span><div class="tier">${v}</div></section>`).join('')}
+      .map(([k, v]) => `<section class="card"><span class="muted">${k}</span><div class="tier count">${v}</div></section>`).join('')}
     </div><div class="grid" style="margin-top:16px">${chart('Self-rating', s, x => x.rating)}
     ${chart('Minutes', s, x => x.minutes)}${scored.length ? chart('Score', scored, x => x.score) : ''}</div>
     <p class="muted" style="margin-top:12px">The ML performance tier is available for cricket only.</p>${analysisCard(d)}`;
@@ -378,36 +467,53 @@ function chatTab(view) {
 }
 
 /* ---------- admin ---------- */
-async function adminView(tab = 'Players') {
+async function adminView(view = 'overview') {
+  active = view;
   let players;
   try { players = await api('/admin/players'); } catch (e) { return alert(e.message); }
   const when = v => v ? new Date(v).toLocaleString() : '–';
   const action = (p, name, label) => `<button data-uid="${esc(p.uid)}" data-do="${name}">${label}</button>`;
+  const openPlayer = uid => {
+    const p = players.find(x => x.uid === uid);
+    addTab(uid, '👤 ' + p.name);
+    openTab(uid);
+  };
+  if (view === 'overview') {
+    const counts = {};
+    players.forEach(p => p.sports.forEach(s => counts[s] = (counts[s] || 0) + 1));
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const recent = [...players].sort((a, b) => String(b.last_seen).localeCompare(String(a.last_seen))).slice(0, 6);
+    shell(`<h1>Admin overview</h1><div class="grid">
+      ${[['👥 Registered users', players.length], ['📝 Entries logged', players.reduce((a, p) => a + p.entries, 0)],
+         ['🏅 Sports being played', Object.keys(counts).length], ['⛔ Blocked', players.filter(p => p.blocked).length]]
+        .map(([k, v]) => `<section class="card"><span class="muted">${k}</span><div class="tier count">${v}</div></section>`).join('')}
+      </div><div class="grid"><section class="card"><h2>Popular sports</h2>${top.map(([s, n]) => `<div class="bar">
+        <span>${sportIcon(s)} ${esc(s)}</span><span class="track"><span class="fill" style="display:block;width:${100 * n / top[0][1]}%"></span></span><span>${n}</span></div>`).join('')
+        || '<p class="muted">No sports chosen yet.</p>'}</section>
+      <section class="card"><h2>Recently active</h2><div class="scroll"><table><tbody>${recent.map(p => `<tr><td>${esc(p.name)}</td>
+        <td class="muted">${when(p.last_seen)}</td><td>${action(p, 'open', 'Open')}</td></tr>`).join('')}</tbody></table></div></section></div>`);
+    document.querySelectorAll('[data-do=open]').forEach(b => b.onclick = () => openPlayer(b.dataset.uid));
+    return;
+  }
   const tables = {
-    Players: {
-      head: ['Name', 'Sports', 'Age', 'Entries', 'Batting', 'Bowling', 'Actions'],
-      row: p => [esc(p.name), esc(p.sports.join(', ') || '–'), esc(p.age ?? '–'), p.entries,
+    players: {
+      title: 'Players', head: ['Name', 'Sports', 'Age', 'Entries', 'Batting', 'Bowling', 'Actions'],
+      row: p => [esc(p.name), p.sports.map(s => `<span title="${esc(s)}">${sportIcon(s)}</span>`).join(' ') || '–', esc(p.age ?? '–'), p.entries,
         esc(p.tiers.batting || '–'), esc(p.tiers.bowling || '–'),
         action(p, 'open', 'Dashboard') + (p.admin ? '' :
           action(p, 'block', p.blocked ? 'Unblock' : 'Block') + action(p, 'delete', 'Delete'))],
     },
-    'Login accounts': {
-      head: ['Email', 'Name', 'Sign-in method', 'Email verified', 'First sign-in', 'Last seen', 'Status', 'User ID'],
+    accounts: {
+      title: 'Login accounts', head: ['Email', 'Name', 'Sign-in method', 'Email verified', 'First sign-in', 'Last seen', 'Status', 'User ID'],
       row: p => [esc(p.email), esc(p.name), esc(p.provider || '–'), p.email_verified ? 'Yes' : 'No',
         when(p.first_seen), when(p.last_seen), p.admin ? 'Admin' : p.blocked ? 'Blocked' : 'Active', esc(p.uid)],
     },
   };
-  const { head, row } = tables[tab];
-  shell(`<h1>Admin panel</h1><div class="grid">
-    ${[['Registered users', players.length], ['Entries logged', players.reduce((a, p) => a + p.entries, 0)],
-       ['Blocked', players.filter(p => p.blocked).length]]
-      .map(([k, v]) => `<section class="card"><span class="muted">${k}</span><div class="tier">${v}</div></section>`).join('')}
-    </div><nav class="tabs">${Object.keys(tables).map(n => `<button aria-selected="${n === tab}">${n}</button>`).join('')}</nav>
-    <p class="error" id="error" role="alert"></p>
-    <section class="card">${tab === 'Login accounts' ? '<p class="muted">Google handles passwords; SPIRO never receives or stores them.</p>' : ''}
+  const { title, head, row } = tables[view];
+  shell(`<h1>${title}</h1><p class="error" id="error" role="alert"></p>
+    <section class="card">${view === 'accounts' ? '<p class="muted">Passwords are held by Firebase; SPIRO never receives or stores them.</p>' : ''}
     <input id="search" placeholder="Search by name, email or sport" aria-label="Search users">
     <div class="scroll"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody></tbody></table></div></section>`);
-  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => adminView(b.textContent));
   const body = document.querySelector('tbody');
   const draw = text => body.innerHTML = players
     .filter(p => `${p.name} ${p.email} ${p.sports.join(' ')}`.toLowerCase().includes(text.toLowerCase()))
@@ -416,15 +522,18 @@ async function adminView(tab = 'Players') {
     const b = e.target.closest('[data-do]');
     if (!b) return;
     const p = players.find(x => x.uid === b.dataset.uid), path = `/admin/players/${encodeURIComponent(p.uid)}`;
-    if (b.dataset.do === 'open') return playerView(p.uid);
+    if (b.dataset.do === 'open') return openPlayer(p.uid);
     if (b.dataset.do === 'block') return busy(b, async () => {
-      await api(path + '/block', { method: 'PUT', body: { blocked: !p.blocked } }); adminView(tab);
+      await api(path + '/block', { method: 'PUT', body: { blocked: !p.blocked } }); adminView(view);
     });
     if (confirm(`Delete all SPIRO data for ${p.email}? This cannot be undone.`))
-      busy(b, async () => { await api(path, { method: 'DELETE' }); adminView(tab); });
+      busy(b, async () => {
+        await api(path, { method: 'DELETE' }); tabs = tabs.filter(x => x.id !== p.uid); adminView(view);
+      });
   };
   document.getElementById('search').oninput = e => draw(e.target.value);
   draw('');
 }
 
+autoWatch(root);
 start().catch(e => { root.innerHTML = `<p class="loading error">${esc(e.message)}</p>`; });

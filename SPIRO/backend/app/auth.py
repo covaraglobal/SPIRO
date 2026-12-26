@@ -47,7 +47,7 @@ def verify_firebase_token(token):
         raise AuthError("Invalid sign-in")
     return {"uid": claims["sub"], "email": claims.get("email", "").lower(),
             "email_verified": bool(claims.get("email_verified")),
-            "name": claims.get("name", ""), "photo": claims.get("picture", ""),
+            "name": claims.get("name") or claims.get("email", "").split("@")[0], "photo": claims.get("picture", ""),
             "provider": claims.get("firebase", {}).get("sign_in_provider", "unknown")}
 
 

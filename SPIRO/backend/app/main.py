@@ -177,7 +177,7 @@ def public_config():
 @app.get("/api/me")
 def me(user=Depends(current_user)):
     player = db.one("SELECT * FROM users WHERE uid=?", (user["uid"],))
-    return {**public(player), "admin": user["admin"], "complete": player["age"] is not None}
+    return {**public(player), "email_verified": user["email_verified"], "admin": user["admin"], "complete": player["age"] is not None}
 
 
 @app.put("/api/players/{uid}/profile")
