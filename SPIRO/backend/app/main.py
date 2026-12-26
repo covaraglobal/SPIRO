@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import logging
 from datetime import date, datetime, timezone
 from typing import Literal, Optional
 
@@ -13,7 +14,32 @@ from . import auth, coach, config, db, llm, ml, rag
 from .sports import ML_SPORT, SPORTS
 
 app = FastAPI(title="SPIRO")
-db.init()
+
+
+def start_database():
+    """Return None, or a safe explanation. Never returns the raw error: it can hold secrets."""
+    try:
+        db.init()
+        return None
+    except Exception as exc:  # keep the site up so the cause can be read
+        logging.getLogger("spiro").exception("Database start failed")
+        text = str(exc).lower()
+        for needle, reason in (
+                ("password authentication failed", "the database password is wrong"),
+                ("tenant or user not found", "the user name in DATABASE_URL is wrong"),
+                ("translate host", "the host name in DATABASE_URL was not found"),
+                ("resolve", "the host name in DATABASE_URL was not found"),
+                ("network is unreachable", "use the Transaction pooler string, not Direct"),
+                ("assign requested address", "use the Transaction pooler string, not Direct"),
+                ("timeout", "the database did not answer (is the project paused?)"),
+                ("missing \"=\"", "DATABASE_URL is not a valid connection string"),
+                ("invalid", "DATABASE_URL is not a valid connection string")):
+            if needle in text:
+                return reason
+        return f"unexpected {type(exc).__name__} (see Vercel logs)"
+
+
+db_error = start_database()
 
 
 class ProfileIn(BaseModel):
@@ -145,7 +171,7 @@ def public_config():
                          "projectId": config.env("FIREBASE_PROJECT_ID"),
                          "appId": config.env("FIREBASE_APP_ID")},
             "devAuth": config.env("DEV_AUTH") == "1" and not config.env("VERCEL"),
-            "temporaryStorage": config.temporary_storage(), "llm": llm.provider()}
+            "temporaryStorage": config.temporary_storage(), "dbError": db_error, "llm": llm.provider()}
 
 
 @app.get("/api/me")

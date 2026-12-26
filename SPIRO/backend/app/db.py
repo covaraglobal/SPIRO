@@ -67,6 +67,10 @@ def init():
             c.execute(statement.format(pk=pk))
     for table, column, kind in NEW_COLUMNS:
         _add_column(table, column, kind)
+    if _is_postgres():  # block Supabase's public data API; the app connects as owner
+        with connect() as c:
+            for table in ("users", "matches", "goals", "sessions", "sport_analyses"):
+                c.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
 
 
 def _add_column(table, column, kind):
