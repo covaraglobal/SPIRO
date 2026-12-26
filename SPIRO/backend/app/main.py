@@ -144,7 +144,8 @@ def public_config():
                          "authDomain": config.env("FIREBASE_AUTH_DOMAIN"),
                          "projectId": config.env("FIREBASE_PROJECT_ID"),
                          "appId": config.env("FIREBASE_APP_ID")},
-            "devAuth": config.env("DEV_AUTH") == "1", "llm": llm.provider()}
+            "devAuth": config.env("DEV_AUTH") == "1" and not config.env("VERCEL"),
+            "temporaryStorage": config.temporary_storage(), "llm": llm.provider()}
 
 
 @app.get("/api/me")

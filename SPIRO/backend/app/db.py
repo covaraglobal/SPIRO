@@ -43,9 +43,11 @@ def connect():
     if _is_postgres():
         import psycopg
         from psycopg.rows import dict_row
-        conn = psycopg.connect(config.env("DATABASE_URL"), row_factory=dict_row)
+        # prepare_threshold=None: Supabase's pooler does not support prepared statements
+        conn = psycopg.connect(config.env("DATABASE_URL"), row_factory=dict_row,
+                               prepare_threshold=None)
     else:
-        conn = sqlite3.connect(config.env("SQLITE_PATH") or config.ROOT / "data" / "spiro.db")
+        conn = sqlite3.connect(config.sqlite_path())
         conn.row_factory = sqlite3.Row
     try:
         yield conn

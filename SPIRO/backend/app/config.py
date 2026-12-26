@@ -23,5 +23,18 @@ def env(name, default=""):
     return os.environ.get(name, default)
 
 
+def sqlite_path():
+    """Vercel's disk is read-only except /tmp, and /tmp is wiped without notice."""
+    if env("SQLITE_PATH"):
+        return Path(env("SQLITE_PATH"))
+    folder = Path("/tmp") if env("VERCEL") else ROOT / "data"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / "spiro.db"
+
+
+def temporary_storage():
+    return bool(env("VERCEL")) and not env("DATABASE_URL")
+
+
 def admin_emails():
     return {e.strip().lower() for e in env("ADMIN_EMAILS").split(",") if e.strip()}

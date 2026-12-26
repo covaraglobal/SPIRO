@@ -61,6 +61,7 @@ function loginView() {
     ${cfg.devAuth ? `<form id="demo" class="narrow" style="margin:0;padding:0">
       <label>Demo email (local only)<input name="email" type="email" required></label>
       <button>Use demo sign-in</button></form>` : ''}
+    ${cfg.temporaryStorage ? '<p class="error">Test deployment: no database is connected, so saved data will be lost.</p>' : ''}
     <p class="error" id="error"></p></div></section></div>`;
   document.getElementById('google')?.addEventListener('click', e => busy(e.target,
     () => firebase.signInWithPopup(firebase.auth, new firebase.GoogleAuthProvider())));

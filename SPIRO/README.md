@@ -58,3 +58,11 @@ The chatbot's starter notes are mostly about cricket; add documents for other sp
 Admins (from `ADMIN_EMAILS`) can view and edit every dashboard and goal, see sign-in records,
 block users and delete their SPIRO data. Passwords are held by Google, not by SPIRO.
 Deleting a user does not delete their Google/Firebase account. Tell players that admins can see their data.
+
+## Deploy on Vercel
+1. Import the repo and set **Root Directory** to `SPIRO`.
+2. Add environment variables: `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`,
+   `FIREBASE_APP_ID`, `ADMIN_EMAILS`, `DATABASE_URL` (Supabase pooler string) and a Gemini or Groq key.
+3. Add your `.vercel.app` domain to Firebase > Authentication > Authorized domains.
+
+The model is trained during the build. Demo sign-in does not work on Vercel.

@@ -127,9 +127,14 @@ def load():
     """Load the local model file, training it first if it does not exist."""
     global _bundle
     if _bundle is None:
-        if not MODEL_PATH.exists():
-            save(train(simulated_dataset()))
-        _bundle = joblib.load(MODEL_PATH)  # only ever load files this app wrote
+        if MODEL_PATH.exists():
+            _bundle = joblib.load(MODEL_PATH)  # only ever load files this app wrote
+        else:
+            _bundle = train(simulated_dataset())
+            try:
+                save(_bundle)
+            except OSError:  # read-only host: keep the model in memory
+                pass
     return _bundle
 
 
