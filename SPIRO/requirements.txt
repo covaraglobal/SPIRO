@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+scikit-learn
+pandas
+numpy
+joblib
+pydantic>=2
+requests
+PyJWT
+cryptography
+psycopg[binary]
