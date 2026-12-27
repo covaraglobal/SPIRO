@@ -4,13 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SPIRO | Sports talent analytics</title>
-  <link rel="icon" href="logo-mark.png">
+  <link rel="icon" href="favicon.png">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap">
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="modulepreload" href="app.js">
+  <link rel="modulepreload" href="charts.js">
+  <link rel="modulepreload" href="icons.js">
+  <link rel="modulepreload" href="motion.js">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div id="app"><p class="loading">Loading SPIRO…</p></div>
+  <div class="progress" aria-hidden="true"></div>
+  <div id="app"><div class="splash" role="status"><img src="logo-mark.webp" alt="" width="96"><span>Warming up…</span></div></div>
+  <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="app.js"></script>
 </body>
 </html>

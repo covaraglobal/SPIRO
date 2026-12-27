@@ -1,11 +1,19 @@
 import { lineChart, rolling } from './charts.js';
 import { sportIcon } from './icons.js';
-import { autoWatch } from './motion.js';
+import { autoWatch, spotlight } from './motion.js';
 
 const root = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let cfg, me, catalog, firebase, getToken = async () => null, chatLog = [], signingUp = false, tabs = [], active = 'overview';
+const firebaseSdk = name => import(`https://www.gstatic.com/firebasejs/10.12.2/firebase-${name}.js`);
+const cached = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } };
+const toast = text => {
+  const box = document.getElementById('toast');
+  box.textContent = text; box.classList.add('show');
+  clearTimeout(box.timer); box.timer = setTimeout(() => box.classList.remove('show'), 2600);
+};
 const FIXED = [['overview', '🏠 Overview'], ['players', '👥 Players'], ['accounts', '🔐 Login accounts']];
 
 async function api(path, options = {}) {
@@ -35,11 +43,15 @@ async function busy(button, action) {
 
 /* ---------- sign in ---------- */
 async function start() {
-  cfg = await api('/config');
+  // Download Firebase while the server wakes up, and reuse the last public config so sign-in appears at once.
+  const sdk = Promise.all([firebaseSdk('app'), firebaseSdk('auth')]);
+  sdk.catch(() => {});
+  const fresh = api('/config').then(c => { remember('spiro-config', c); return c; });
+  const saved = cached('spiro-config');
+  cfg = saved?.firebase?.apiKey && !saved.dbError ? saved : await fresh;
+  fresh.catch(() => {});
   if (cfg.firebase.apiKey) {
-    const base = 'https://www.gstatic.com/firebasejs/10.12.2/';
-    const [{ initializeApp }, fa] = await Promise.all(
-      [import(base + 'firebase-app.js'), import(base + 'firebase-auth.js')]);
+    const [{ initializeApp }, fa] = await sdk;
     firebase = { ...fa, auth: fa.getAuth(initializeApp(cfg.firebase)) };
     fa.onAuthStateChanged(firebase.auth, user => {
       if (signingUp) return; // the sign-up form finishes first
@@ -66,10 +78,14 @@ const friendly = e => new Error(AUTH_ERRORS[e.code] || e.message);
 
 function loginView(mode = 'signin') {
   const up = mode === 'signup', live = !!cfg.firebase.apiKey;
+  const sports = ['Cricket', 'Football', 'Badminton', 'Basketball', 'Tennis', 'Field Hockey', 'Swimming', 'Chess', 'Boxing', 'Kabaddi', 'Archery', 'Table Tennis', 'Volleyball', 'Golf'];
+  const strip = sports.map(s => `<span>${sportIcon(s)} ${s}</span>`).join('');
   root.innerHTML = `<div class="login"><section class="hero"><span class="orb"></span><span class="orb"></span>
-    <img src="logo-full.png" alt="SPIRO, AI-powered sports talent analytics and development platform">
-    <p>Know your game, grow your game. Track every session and see your progress.</p>
-    <div class="chips-row"><span>📈 Performance tiers</span><span>🎯 Goals</span><span>💬 Sports chatbot</span></div></section>
+    <img src="logo-full.webp" width="640" height="511" alt="SPIRO, AI-powered sports talent analytics and development platform">
+    <p class="headline">Every great player started with <em>one more session</em>.</p>
+    <p>Log it, see where you stand, and know what to work on next.</p>
+    <div class="chips-row"><span>📈 Performance tiers</span><span>🎯 Goals</span><span>💬 Sports chatbot</span></div>
+    <a class="down" href="#story">See how it works ↓</a></section>
     <section class="signin"><div class="auth">
     <h1>${up ? 'Create your account' : 'Welcome back'}</h1>
     ${live ? `<div class="switch"><button type="button" data-mode="signin" aria-selected="${!up}">Sign in</button>
@@ -85,9 +101,20 @@ function loginView(mode = 'signin') {
     ${cfg.dbError ? `<p class="error">Database problem: ${esc(cfg.dbError)}.</p>` : ''}
     ${cfg.devAuth ? `<form id="demo"><label>Demo email (local only)<input name="email" type="email" required></label>
       <button>Use demo sign-in</button></form>` : ''}
-    <p class="error" id="error" role="alert"></p><p class="ok" id="note" role="status"></p></div></section></div>`;
+    <p class="error" id="error" role="alert"></p><p class="ok" id="note" role="status"></p></div></section></div>
+    <div class="marquee" aria-hidden="true"><div>${strip}${strip}</div></div>
+    <section class="story" id="story"><h2 class="reveal">From a scorecard to a plan</h2>
+      <div class="steps">${[['📝', 'Log it', 'Add a match or a training session in under a minute, or upload a CSV.'],
+        ['🔍', 'See where you stand', 'Cricket gets a model-based performance tier. Every other sport gets clear trends.'],
+        ['🎯', 'Set the next target', 'Turn your weak spots into short and long term goals with drills.'],
+        ['💬', 'Ask anything', 'The sports chatbot answers cricket questions and shows its sources.']]
+        .map(([icon, title, text], i) => `<article class="card"><span class="num">0${i + 1}</span><b>${icon}</b><h3>${title}</h3><p>${text}</p></article>`).join('')}</div>
+      <div class="cta card"><h2>Your next personal best is waiting.</h2><button class="primary" id="top">Get started</button></div>
+      <p class="muted">Made for players who keep showing up.</p></section>`;
   const on = (id, event, fn) => document.getElementById(id)?.addEventListener(event, fn);
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => loginView(b.dataset.mode));
+  on('top', 'click', () => { if (live) loginView('signup'); scrollTo({ top: 0, behavior: 'smooth' }); });
+  root.querySelector('.down').onclick = e => { e.preventDefault(); document.getElementById('story').scrollIntoView({ behavior: 'smooth' }); };
   on('google', 'click', e => busy(e.target, () =>
     firebase.signInWithPopup(firebase.auth, new firebase.GoogleAuthProvider()).catch(x => { throw friendly(x); })));
   on('email', 'submit', e => {
@@ -130,10 +157,12 @@ async function signOut() {
   if (firebase) await firebase.signOut(firebase.auth); else loginView();
 }
 
+const skeleton = `<div class="skeleton" role="status" aria-label="Loading your dashboard"><i></i><div><i></i><i></i><i></i></div><i></i></div>`;
+
 async function enter() {
   try {
-    me = await api('/me');
-    catalog = await api('/sports');
+    if (!root.querySelector('header')) root.innerHTML = skeleton;
+    [me, catalog] = await Promise.all([api('/me'), catalog || api('/sports')]);
     if (me.admin) return openTab(active);
     openDashboard(me);
   } catch (e) {
@@ -154,7 +183,7 @@ function shell(content) {
   const face = me.photo ? `<img class="avatar" src="${esc(me.photo)}" alt="" referrerpolicy="no-referrer">`
     : `<span class="avatar">${esc((me.name || me.email || '?')[0].toUpperCase())}</span>`;
   const item = (id, label) => `<li><button id="${id}" role="menuitem">${label}</button></li>`;
-  root.innerHTML = `<header><span class="brand"><img class="mark" src="logo-mark.png" alt=""><img class="word" src="logo-word.png" alt="SPIRO"></span>
+  root.innerHTML = `<header><span class="brand"><img class="mark" src="logo-mark.webp" alt=""><img class="word" src="logo-word.webp" alt="SPIRO"></span>
     <div class="menu"><button id="menubtn" aria-haspopup="menu" aria-expanded="false">${face}<span class="name">${esc(me.name)}</span> ☰</button>
     <ul role="menu" hidden><li class="who">${esc(me.email)}</li>
       ${me.admin ? item('admin', '🛡️ Admin panel') : ''}${item('mine', '📊 My dashboard')}
@@ -232,6 +261,7 @@ function sportsView(player) {
     const r = await api(`/players/${encodeURIComponent(player.uid)}/sports`,
       { method: 'PUT', body: { sports: [...chosen] } });
     if (player.uid === me.uid) me = await api('/me');
+    toast('Sports updated 🏅');
     playerView(player.uid, r.sports[0]);
   });
   draw(''); count();
@@ -273,7 +303,7 @@ async function playerView(uid, sport, tab = 'Overview') {
   } catch (e) { return alert(e.message); }
   const p = d.player, cricket = sport === catalog.ml_sport;
   const tabs = ['Overview', cricket ? 'Matches' : 'Sessions', 'Plan', 'Chatbot'];
-  shell(`<div class="row"><div style="margin-right:auto"><h1>${esc(p.name)}</h1>
+  shell(`<div class="row"><div style="margin-right:auto"><h1>${greeting(p)}</h1>
       <span class="muted">Age ${esc(p.age ?? '–')} · ${esc(p.height_cm ?? '–')} cm · ${esc(p.weight_kg ?? '–')} kg</span></div>
       <button id="sports">Edit sports</button><button id="edit">Edit profile</button></div>
     <div class="row chips">${p.sports.map(s => `<button aria-selected="${s === sport}">${sportIcon(s)} ${esc(s)}</button>`).join('')}</div>
@@ -300,10 +330,16 @@ function wireAnalysis(view, d, base, reload) {
   });
 }
 
+function greeting(p) {
+  const hour = new Date().getHours(), first = esc((p.name || '').split(' ')[0]);
+  const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return p.uid === me.uid ? `${hello}, ${first} 👋` : esc(p.name);
+}
+
 function sportOverview(view, d, base, reload) {
   const s = d.sessions;
   if (!s.length) {
-    view.innerHTML = `<div class="card"><h2>No ${esc(d.sport)} data yet</h2><p>Add a session in the Sessions tab.</p></div>`;
+    view.innerHTML = `<div class="card"><h2>Your ${esc(d.sport)} story starts here ✨</h2><p>Add your first session in the Sessions tab. Even a short practice counts.</p></div>`;
     return;
   }
   const chart = (title, items, value) => `<section class="card"><h2>${title}</h2>${lineChart(
@@ -337,7 +373,7 @@ function sessionsTab(view, d, base, reload) {
     e.preventDefault();
     const body = { ...Object.fromEntries(new FormData(e.target)), sport: d.sport };
     if (body.score === '') delete body.score;
-    busy(e.submitter, async () => { await api(base + '/sessions', { method: 'POST', body }); reload(); });
+    busy(e.submitter, async () => { await api(base + '/sessions', { method: 'POST', body }); toast('Session saved. Nice work 💪'); reload(); });
   };
   view.querySelectorAll('[data-id]').forEach(b => b.onclick = () => confirm('Delete this session?') &&
     busy(b, async () => { await api(`${base}/sessions/${b.dataset.id}`, { method: 'DELETE' }); reload(); }));
@@ -346,7 +382,7 @@ function sessionsTab(view, d, base, reload) {
 function overview(view, d, base, reload) {
   const found = Object.entries(d.profile.disciplines);
   if (!found.length) {
-    view.innerHTML = `<div class="card"><h2>No profile yet</h2><p>Add at least ${d.min_matches} matches in the Matches tab.</p></div>`;
+    view.innerHTML = `<div class="card"><h2>Let's get to know your game 🏏</h2><p>Add at least ${d.min_matches} matches in the Matches tab and your profile appears here.</p></div>`;
     return;
   }
   const bar = (label, pct, text) => `<div class="bar"><span>${esc(label)}</span>
@@ -397,7 +433,7 @@ function matchesTab(view, d, base, reload) {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.target));
     body.dismissed = body.dismissed === 'true';
-    busy(e.submitter, async () => { await api(base + '/matches', { method: 'POST', body }); reload(); });
+    busy(e.submitter, async () => { await api(base + '/matches', { method: 'POST', body }); toast('Match saved. Well played 🏏'); reload(); });
   };
   view.querySelector('#file').onchange = e => busy(null, async () => {
     const csv = await e.target.files[0].text();
@@ -536,4 +572,5 @@ async function adminView(view = 'overview') {
 }
 
 autoWatch(root);
+spotlight();
 start().catch(e => { root.innerHTML = `<p class="loading error">${esc(e.message)}</p>`; });

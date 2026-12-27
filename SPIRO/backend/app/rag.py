@@ -1,11 +1,12 @@
 """Retrieval over knowledge/*.md. Gemini embeddings if a key is set, else TF-IDF."""
 from functools import lru_cache
 
-import numpy as np
 import requests
-from sklearn.feature_extraction.text import TfidfVectorizer
 
 from . import config, llm
+from .lazy import Lazy
+
+np = Lazy("numpy")
 
 SYSTEM = (
     "You answer cricket questions using only the numbered sources. Cite them like [1]. "
@@ -45,6 +46,8 @@ def _document_vectors():
 
 @lru_cache(maxsize=1)
 def _tfidf():
+    from sklearn.feature_extraction.text import TfidfVectorizer
+
     vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True)
     matrix = vectorizer.fit_transform(f"{c['title']}. {c['text']}" for c in chunks())
     return vectorizer, matrix

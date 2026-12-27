@@ -1,5 +1,7 @@
 """SQLite by default; PostgreSQL / Supabase when DATABASE_URL is set."""
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 
 from . import config
@@ -38,17 +40,35 @@ def _is_postgres():
     return config.env("DATABASE_URL").startswith(("postgres://", "postgresql://"))
 
 
+_local = threading.local()
+
+
+def _postgres_connection():
+    """Reuse this thread's connection: opening one per query costs several round trips."""
+    import psycopg
+    from psycopg.rows import dict_row
+    conn = getattr(_local, "conn", None)
+    if conn is not None and time.time() - _local.used > 20:  # may have been dropped while idle
+        try:
+            conn.execute("SELECT 1")
+        except psycopg.Error:
+            conn = None
+    if conn is None or conn.closed or conn.broken:
+        # prepare_threshold=None: Supabase's pooler does not support prepared statements
+        conn = psycopg.connect(config.env("DATABASE_URL"), row_factory=dict_row,
+                               prepare_threshold=None, autocommit=True, connect_timeout=10)
+        _local.conn = conn
+    _local.used = time.time()
+    return conn
+
+
 @contextmanager
 def connect():
     if _is_postgres():
-        import psycopg
-        from psycopg.rows import dict_row
-        # prepare_threshold=None: Supabase's pooler does not support prepared statements
-        conn = psycopg.connect(config.env("DATABASE_URL"), row_factory=dict_row,
-                               prepare_threshold=None)
-    else:
-        conn = sqlite3.connect(config.sqlite_path())
-        conn.row_factory = sqlite3.Row
+        yield _postgres_connection()
+        return
+    conn = sqlite3.connect(config.sqlite_path())
+    conn.row_factory = sqlite3.Row
     try:
         yield conn
         conn.commit()
@@ -60,7 +80,28 @@ def _sql(query):
     return query.replace("?", "%s") if _is_postgres() else query
 
 
+def _is_current():
+    """One cheap check, so an up-to-date database is not set up again on every cold start."""
+    try:
+        with connect() as c:
+            for table in ("matches", "sessions", "sport_analyses"):
+                c.execute(f"SELECT uid FROM {table} LIMIT 0")
+            for table, column, _ in NEW_COLUMNS:
+                c.execute(f"SELECT {column} FROM {table} LIMIT 0")
+            if not _is_postgres():
+                return True
+            return c.execute(
+                "SELECT COUNT(*) AS n FROM pg_class WHERE relrowsecurity AND relname IN "
+                "('users','matches','goals','sessions','sport_analyses')").fetchone()["n"] >= 5
+    except Exception as exc:
+        if "does not exist" in str(exc) or "no such" in str(exc):
+            return False
+        raise
+
+
 def init():
+    if _is_current():
+        return
     pk = "SERIAL PRIMARY KEY" if _is_postgres() else "INTEGER PRIMARY KEY AUTOINCREMENT"
     with connect() as c:
         for statement in SCHEMA:

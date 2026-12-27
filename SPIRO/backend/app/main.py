@@ -119,15 +119,17 @@ def current_user(request: Request, authorization: Optional[str] = Header(None)):
         who = auth.identify(authorization[7:], host)
     except auth.AuthError as exc:
         raise HTTPException(401, str(exc))
-    db.execute("INSERT INTO users (uid, email, name, photo) VALUES (?,?,?,?) "
-               "ON CONFLICT (uid) DO UPDATE SET email=excluded.email, photo=excluded.photo",
-               (who["uid"], who["email"], who["name"], who["photo"]))
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    db.execute("UPDATE users SET provider=?, email_verified=?, last_seen=?, "
-               "first_seen=COALESCE(first_seen, ?) WHERE uid=?",
-               (who["provider"], int(who["email_verified"]), now, now, who["uid"]))
+    row = db.one(
+        "INSERT INTO users (uid, email, name, photo, provider, email_verified, first_seen, "
+        "last_seen) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (uid) DO UPDATE SET "
+        "email=excluded.email, photo=excluded.photo, provider=excluded.provider, "
+        "email_verified=excluded.email_verified, last_seen=excluded.last_seen, "
+        "first_seen=COALESCE(users.first_seen, excluded.first_seen) RETURNING blocked",
+        (who["uid"], who["email"], who["name"], who["photo"], who["provider"],
+         int(who["email_verified"]), now, now))
     who["admin"] = auth.is_admin(who)
-    if not who["admin"] and db.one("SELECT blocked FROM users WHERE uid=?", (who["uid"],))["blocked"]:
+    if not who["admin"] and row["blocked"]:
         raise HTTPException(403, "This account has been blocked by an administrator")
     return who
 
@@ -356,12 +358,15 @@ def chat(body: ChatIn, user=Depends(current_user)):
 @app.get("/api/admin/players")
 def admin_players(user=Depends(current_user)):
     require_admin(user)
-    out = []
+    out, by_player = [], {}
+    for m in db.query("SELECT * FROM matches ORDER BY match_date, id"):
+        by_player.setdefault(m["uid"], []).append(m)
+    counts = {r["uid"]: r["n"] for r in
+              db.query("SELECT uid, COUNT(*) AS n FROM sessions GROUP BY uid")}
     for p in db.query("SELECT * FROM users ORDER BY name"):
-        matches = matches_of(p["uid"])
-        result = ml.profile(matches)
-        sessions = db.one("SELECT COUNT(*) AS n FROM sessions WHERE uid=?", (p["uid"],))["n"]
-        out.append({**public(p), "entries": len(matches) + sessions,
+        matches = by_player.get(p["uid"], [])
+        result = ml.profile(matches) if len(matches) >= ml.MIN_MATCHES else {"disciplines": {}}
+        out.append({**public(p), "entries": len(matches) + counts.get(p["uid"], 0),
                     "admin": bool(p["email_verified"]) and p["email"] in config.admin_emails(),
                     "tiers": {d: v["tier"] for d, v in result["disciplines"].items()}})
     return out

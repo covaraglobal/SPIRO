@@ -30,7 +30,7 @@ function countUp(el) {
 
 export function watch(root) {
   if (!observer) return;
-  root.querySelectorAll('.card, .tile').forEach(el => {
+  root.querySelectorAll('.card, .tile, .reveal').forEach(el => {
     if (el.dataset.seen) return;
     el.dataset.seen = 1;
     el.classList.add('wait');
@@ -39,3 +39,15 @@ export function watch(root) {
 }
 // Anything added to the page later is picked up automatically.
 export const autoWatch = root => new MutationObserver(() => watch(root)).observe(root, { childList: true, subtree: true });
+
+// Cards light up where the pointer is.
+export function spotlight() {
+  if (calm || !matchMedia('(hover: hover)').matches) return;
+  addEventListener('pointermove', e => {
+    const card = e.target.closest?.('.card, .tile, .auth');
+    if (!card) return;
+    const box = card.getBoundingClientRect();
+    card.style.setProperty('--mx', `${e.clientX - box.left}px`);
+    card.style.setProperty('--my', `${e.clientY - box.top}px`);
+  }, { passive: true });
+}

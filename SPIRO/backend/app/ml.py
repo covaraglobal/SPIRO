@@ -1,14 +1,8 @@
 """Features, simulated training data, model training and prediction (cricket)."""
-import joblib
-import numpy as np
-import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import cross_val_score, train_test_split
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
-
 from . import config
+from .lazy import Lazy
+
+joblib, np, pd = Lazy("joblib"), Lazy("numpy"), Lazy("pandas")
 
 MODEL_PATH = config.ROOT / "data" / "model.joblib"
 TIERS = ["Developing", "Promising", "Advanced", "Elite"]
@@ -92,6 +86,12 @@ def simulated_dataset(players=3000, seed=42):
 
 def train(frame, source="simulated"):
     """Compare two models by cross-validation per discipline, keep the better one."""
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import cross_val_score, train_test_split
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
     bundle = {"source": source, "models": {}}
     for discipline, cols in FEATURES.items():
         data = frame.dropna(subset=cols + ["tier"])
